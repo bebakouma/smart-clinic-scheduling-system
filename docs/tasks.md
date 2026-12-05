@@ -398,10 +398,17 @@ Extend the secured application with a real notification pipeline, patient self c
   - Tests: `deviceAuth.middleware.test.js`, `device.service.test.js`, `device.endpoint.test.js`, `iot-simulator.test.js` (includes the simulator running against the real app over HTTP). Checked that the tests fail when the token check is removed
   - Known limits (until Task 26): one shared token, so `deviceId` is a label and one device cannot be revoked; no TLS; occupancy is lost on restart
 
-- [ ] 25. Real-time dashboard updates
+- [x] 25. Real-time dashboard updates
   - Push check-in and occupancy events to the staff dashboard live (WebSocket or polling)
   - Show checked-in patients and waiting-room count on the dashboard
   - _Requirements: IoT feature — real-time updates_
+  - Approach: polling (answer given in the class discussion). The dashboard asks `GET /api/dashboard/live` every 5 seconds (`VITE_LIVE_POLL_MS` to change)
+  - Backend: `dashboardService.getLive()` returns today's checked-in patients still waiting (name, provider, times) and the latest waiting-room count from the IoT device, marked `stale` after `OCCUPANCY_STALE_SECONDS` (default 120). Same staff login and roles as the other dashboard routes; `Cache-Control: no-store`; only the fields the dashboard shows
+  - Rate limits: the live endpoint has its own limit (`LIVE_RATE_LIMIT_MAX`, default 1200 per 15 min) and is excluded from the shared limit of 300, so several dashboards on one clinic network cannot lock each other out
+  - Frontend: "Live status" section on the Dashboard (`pages/Dashboard.jsx`, `hooks/useLiveStatus.js`). The next poll starts only after the previous one finishes; polling pauses while the tab is hidden; it slows down on a 429 and stops on 401/403; the summary cards and today's list refresh when someone checks in; banners for interrupted updates and for being signed out
+  - Tests: `dashboard.live.test.js` (unit), `dashboard.live.endpoint.test.js`, `dashboard.live.ratelimit.test.js` (integration). Checked that the rate-limit test fails when the exclusion is removed. The page was also run in a real browser (headless Chrome) against a mock API for the live, signed-out (401), and error (500) cases
+  - Known limits: polling means up to about 5 seconds of delay; the waiting-room count is in memory and resets on a server restart (so the dashboard shows "No device has reported yet" until the device reports again); with several devices the newest reading is shown (assumes one waiting room); the staff UI has no login page yet (see `docs/iot-device.md`), so a token must be set by hand to view it
+  - Not done: a real run of backend + simulator + browser together, because it needs the database
 
 - [ ] 26. IoT security
   - Authenticate device requests with a device token / API key

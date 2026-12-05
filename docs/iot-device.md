@@ -150,8 +150,34 @@ What it does not do (Task 26):
   (`/api/kiosk/*`) cannot hold a secret, because anything in a web page is visible,
   so it still relies on the confirmation code, date of birth, and a rate limit.
 
+## Seeing it on the staff dashboard (Task 25)
+
+The Dashboard page has a "Live status" section. It polls `GET /api/dashboard/live`
+every 5 seconds and shows:
+- **Checked in and waiting**: patients who checked in today and whose appointment is
+  still `checked_in` (they leave the list when the visit is completed, cancelled, or
+  marked no-show), with provider and times.
+- **Waiting room (sensor count)**: the latest occupancy the device reported. If the
+  device has not reported for 2 minutes (`OCCUPANCY_STALE_SECONDS`), it shows
+  "Sensor offline" with the last reading instead of presenting an old number as live.
+
+To see it update:
+1. Start the backend and the frontend (`npm run dev` in each) with the database running.
+2. Run a session: `node scripts/iot-device-simulator.js run --codes <CODE1>,<CODE2> --interval 5 --ticks 6`
+3. Watch the dashboard. Within about 5 seconds of each scan, the patient appears and
+   the counts change, and the summary cards refresh.
+
+**Signing in to the staff UI:** the frontend does not have a login page yet (`Login.jsx`
+is a placeholder), so the dashboard has no token and will show "not signed in". For a
+demo, sign in through the API and store the token in the browser:
+1. `POST /api/auth/login` with an email and password to get a `token`.
+2. In the browser console on the app page, run `localStorage.setItem('clinic_token', '<token>')`, then reload.
+
 ## Known limits
 
 - The waiting-room count is held in memory (the latest value for each device). It is
-  lost when the server restarts. Task 25 decides how the dashboard reads it.
+  lost when the server restarts, so the dashboard shows "No device has reported yet"
+  until the device reports again. If several devices report, the newest reading is
+  shown, which assumes one waiting room.
+- The dashboard uses polling, so a change can take up to about 5 seconds to appear.
 - HTTP only. MQTT was not used because it needs a separate message broker.

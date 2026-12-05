@@ -52,6 +52,7 @@
 - `GET /dashboard/summary` — Get summary counts
 - `GET /dashboard/today` — Get today's appointments
 - `GET /dashboard/no-shows` — Get no-show appointments
+- `GET /dashboard/live` — Live status for polling (checked-in patients still waiting, waiting-room count from the IoT device). Own rate limit; not cached
 
 ### Analytics
 - `GET /analytics/no-show-risk/:appointmentId` — Get no-show risk score
