@@ -32,14 +32,31 @@ app.use(cors({
 app.use(express.json({ limit: '100kb' }));
 
 // Rate limiting on all API routes to mitigate brute force / abuse
+const LIVE_PATH = '/api/dashboard/live';
+
 const apiLimiter = rateLimit({
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || `${15 * 60 * 1000}`, 10),
   max: parseInt(process.env.RATE_LIMIT_MAX || '300', 10),
   standardHeaders: true,
   legacyHeaders: false,
+  // The dashboard polls the live endpoint every few seconds, and several staff
+  // share one clinic IP. It has its own, higher limit below, so it must not also
+  // use up this shared allowance.
+  skip: (req) => req.originalUrl.split('?')[0] === LIVE_PATH,
   message: { error: { message: 'Too many requests, please try again later', details: null } }
 });
 app.use('/api/', apiLimiter);
+
+// Rate limit for the live dashboard poll. 1200 per 15 minutes is about one
+// request every 0.75 s, enough for several dashboards polling every 5 s.
+const liveLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: parseInt(process.env.LIVE_RATE_LIMIT_MAX || '1200', 10),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: { message: 'Too many requests, please try again later', details: null } }
+});
+app.use(LIVE_PATH, liveLimiter);
 
 // Stricter rate limit on auth endpoints (brute-force protection)
 const authLimiter = rateLimit({

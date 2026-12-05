@@ -104,7 +104,26 @@ requests will be secured with a device token in Task 26.
 
 ---
 
-## Task 24 — Simulated IoT check-in device  [UPCOMING — honor these]
+## Task 25 — Real-time dashboard updates  [DONE]
+
+### Q (Prof. Hatim Alzoubi): For Task 25, will the real-time updates use something like WebSockets, or polling the backend?
+**My answer (as drafted; confirm it matches what was posted):** Polling. The dashboard
+requests a small live-status endpoint every few seconds to get the checked-in patients
+and the waiting-room count. Check-ins are relatively infrequent, so polling gives a near
+real-time view without the extra setup WebSockets need (authenticating the connection,
+configuring the web server). It reuses the existing staff login and rate limiting. If it
+turns out too slow, WebSockets can come later.
+
+**Commitments / implications (status):**
+1. ✅ Polling every few seconds (5 s) against one small endpoint, `GET /api/dashboard/live`.
+2. ✅ Reuses the existing staff login and roles, and rate limiting (with its own limit, because the shared limit of 300 per 15 minutes would block several dashboards on one clinic network).
+3. ✅ Shows checked-in patients and the waiting-room count, as `tasks.md` requires.
+4. ⏳ Upgrade path if polling proves too slow: WebSockets or server-sent events. Both need the connection authenticated (a browser cannot send an `Authorization` header on a WebSocket or EventSource) and the nginx config changed for deployment (Tasks 28 to 30).
+5. Note: the staff UI still has no login page (Task 17 marked it done, but `Login.jsx` is a placeholder). Decide whether to build it before the demo in Task 27.
+
+---
+
+## Task 24 — Simulated IoT check-in device  [DONE]
 ## Task 26 — IoT security  [UPCOMING — honor these]
 
 ### Q (Prof. Hatim Alzoubi): For Task 24, will the simulated IoT device run with no auth check at all until Task 26, or will you put a temporary placeholder check in now?

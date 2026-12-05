@@ -82,7 +82,8 @@ export const intakeService = {
 export const dashboardService = {
   getSummary: () => request('/dashboard/summary'),
   getToday: () => request('/dashboard/today'),
-  getNoShows: () => request('/dashboard/no-shows')
+  getNoShows: () => request('/dashboard/no-shows'),
+  getLive: () => request('/dashboard/live')
 };
 
 // Patient kiosk (Task 23). The kiosk is not a staff user, so these calls
