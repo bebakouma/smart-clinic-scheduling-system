@@ -2,6 +2,11 @@ const appointmentsService = require('../../src/services/appointments.service');
 const appointmentsRepo = require('../../src/repositories/appointments.repository');
 const patientsRepo = require('../../src/repositories/patients.repository');
 
+// Always-future dates so the tests do not age out
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FUTURE_DATE = new Date(Date.now() + 30 * DAY_MS).toISOString();
+const FUTURE_RESCHEDULE = new Date(Date.now() + 45 * DAY_MS).toISOString();
+
 // Mock the repositories
 jest.mock('../../src/repositories/appointments.repository');
 jest.mock('../../src/repositories/patients.repository');
@@ -24,7 +29,7 @@ describe('Appointments Service', () => {
     };
 
     it('should reschedule an appointment to a new valid time', async () => {
-      const newDatetime = '2026-07-15T14:00:00Z';
+      const newDatetime = FUTURE_RESCHEDULE;
       appointmentsRepo.findById.mockResolvedValue(mockAppointment);
       appointmentsRepo.findConflict.mockResolvedValue(null);
       appointmentsRepo.update.mockResolvedValue({
@@ -66,7 +71,7 @@ describe('Appointments Service', () => {
       });
 
       await expect(
-        appointmentsService.reschedule(1, '2026-08-01T10:00:00Z')
+        appointmentsService.reschedule(1, FUTURE_DATE)
       ).rejects.toMatchObject({
         message: 'Cannot reschedule cancelled appointment',
         type: 'conflict'
@@ -78,7 +83,7 @@ describe('Appointments Service', () => {
       appointmentsRepo.findConflict.mockResolvedValue({ id: 2 }); // conflict exists
 
       await expect(
-        appointmentsService.reschedule(1, '2026-07-15T14:00:00Z')
+        appointmentsService.reschedule(1, FUTURE_RESCHEDULE)
       ).rejects.toMatchObject({
         message: 'Provider has a scheduling conflict at the new time',
         type: 'conflict'
@@ -86,7 +91,7 @@ describe('Appointments Service', () => {
     });
 
     it('should append reschedule reason to notes', async () => {
-      const newDatetime = '2026-07-15T14:00:00Z';
+      const newDatetime = FUTURE_RESCHEDULE;
       appointmentsRepo.findById.mockResolvedValue(mockAppointment);
       appointmentsRepo.findConflict.mockResolvedValue(null);
       appointmentsRepo.update.mockResolvedValue({
@@ -114,7 +119,7 @@ describe('Appointments Service', () => {
           patient_id: 999,
           provider_name: 'Dr. Smith',
           appointment_type: 'checkup',
-          appointment_datetime: '2026-08-01T10:00:00Z'
+          appointment_datetime: FUTURE_DATE
         })
       ).rejects.toMatchObject({
         message: 'Patient not found',
@@ -147,7 +152,7 @@ describe('Appointments Service', () => {
           patient_id: 1,
           provider_name: 'Dr. Smith',
           appointment_type: 'checkup',
-          appointment_datetime: '2026-08-01T10:00:00Z'
+          appointment_datetime: FUTURE_DATE
         })
       ).rejects.toMatchObject({
         message: 'Provider has a scheduling conflict',
