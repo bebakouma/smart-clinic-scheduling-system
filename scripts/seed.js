@@ -1,8 +1,60 @@
-const { PrismaClient } = require('@prisma/client');
+const path = require('path');
+
+// This script lives outside backend/, so load packages from backend/node_modules.
+const backendDir = path.join(__dirname, '..', 'backend');
+const load = (name) => require(require.resolve(name, { paths: [backendDir] }));
+
+require(require.resolve('dotenv', { paths: [backendDir] })).config({ path: path.join(backendDir, '.env') });
+const { PrismaClient } = load('@prisma/client');
+const bcrypt = load('bcryptjs');
 const prisma = new PrismaClient();
+
+const MIN_PASSWORD_LENGTH = 8; // same rule as the register validator
+
+/**
+ * Creates the first admin account (Task 26).
+ *
+ * Registration through the API is admin-only, so the first admin has to come
+ * from here. Credentials come from SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD
+ * (never hardcoded). If an admin already exists, nothing is created, so running
+ * the seed again does not add a second admin or change the password.
+ *
+ * @returns {Promise<void>}
+ * @throws when no admin exists and the variables are missing or too weak
+ */
+async function ensureFirstAdmin() {
+  const existingAdmin = await prisma.user.findFirst({ where: { role: 'admin' } });
+  if (existingAdmin) {
+    console.log('An admin account already exists; skipping admin creation');
+    return;
+  }
+
+  const email = (process.env.SEED_ADMIN_EMAIL || '').trim();
+  const password = process.env.SEED_ADMIN_PASSWORD || '';
+  if (!email || password.length < MIN_PASSWORD_LENGTH) {
+    throw new Error(
+      `No admin account exists. Set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD ` +
+      `(at least ${MIN_PASSWORD_LENGTH} characters) and run the seed again.`
+    );
+  }
+
+  await prisma.user.create({
+    data: {
+      email,
+      password_hash: await bcrypt.hash(password, 10),
+      role: 'admin',
+      name: process.env.SEED_ADMIN_NAME || 'Clinic Admin'
+    }
+  });
+  // Log the email only, never the password.
+  console.log(`Created the first admin account (${email})`);
+}
 
 async function main() {
   console.log('Seeding database...');
+
+  // Admin first: if the credentials are missing, stop before adding sample data.
+  await ensureFirstAdmin();
 
   // Create patients
   const patients = await Promise.all([
@@ -114,6 +166,13 @@ async function main() {
   console.log('Seeding complete!');
 }
 
-main()
-  .catch(console.error)
-  .finally(() => prisma.$disconnect());
+if (require.main === module) {
+  main()
+    .catch((err) => {
+      console.error(`Seed failed: ${err.message}`);
+      process.exitCode = 1;
+    })
+    .finally(() => prisma.$disconnect());
+}
+
+module.exports = { ensureFirstAdmin, prisma };

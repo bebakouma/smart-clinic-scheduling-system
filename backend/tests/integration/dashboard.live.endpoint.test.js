@@ -6,7 +6,8 @@ const deviceService = require('../../src/services/device.service');
 jest.mock('../../src/config/database', () => ({
   prisma: {
     appointment: { findMany: jest.fn(), count: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
-    waitlistEntry: { count: jest.fn() }
+    waitlistEntry: { count: jest.fn() },
+    device: { findUnique: jest.fn(), update: jest.fn() }
   }
 }));
 
@@ -32,9 +33,7 @@ describe('GET /api/dashboard/live (Task 25)', () => {
     });
 
     it('should not accept the device token in place of a staff login', async () => {
-      process.env.DEVICE_TOKEN = 'a-device-token';
       const res = await request(app).get('/api/dashboard/live').set('X-Device-Token', 'a-device-token');
-      delete process.env.DEVICE_TOKEN;
 
       expect(res.status).toBe(401);
     });
@@ -85,8 +84,9 @@ describe('GET /api/dashboard/live (Task 25)', () => {
       const before = await get();
       expect(before.body.data.checked_in_count).toBe(0);
 
-      // A device scans a code, then occupancy is reported.
-      process.env.DEVICE_TOKEN = 'a-device-token';
+      // A registered device (door-1) scans a code, then occupancy is reported.
+      prisma.device.findUnique.mockResolvedValue({ id: 1, device_id: 'door-1', revoked_at: null });
+      prisma.device.update.mockResolvedValue({});
       prisma.appointment.findUnique.mockResolvedValue({
         id: 8, status: 'scheduled', checked_in: false, confirmation_code: 'K7QM4XWD'
       });
@@ -99,7 +99,6 @@ describe('GET /api/dashboard/live (Task 25)', () => {
         .post('/api/device/events')
         .set('X-Device-Token', 'a-device-token')
         .send({ deviceId: 'door-1', type: 'occupancy', count: 1 });
-      delete process.env.DEVICE_TOKEN;
       expect(scan.status).toBe(200);
 
       // After: the database now reports that appointment as checked in.

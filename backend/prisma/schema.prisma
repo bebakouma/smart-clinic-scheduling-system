@@ -17,6 +17,18 @@ model User {
   updated_at    DateTime @updatedAt
 }
 
+// IoT devices (Task 26). Each device has its own token. Only a SHA-256 hash of
+// the token is stored, so a database leak does not reveal usable device tokens.
+// A device is switched off by setting revoked_at.
+model Device {
+  id           Int       @id @default(autoincrement())
+  device_id    String    @unique
+  token_hash   String    @unique
+  created_at   DateTime  @default(now())
+  last_seen_at DateTime?
+  revoked_at   DateTime?
+}
+
 model Patient {
   id                     Int       @id @default(autoincrement())
   first_name             String

@@ -1,14 +1,13 @@
-# Simulated IoT Check-In Device (Task 24)
+# Simulated IoT Check-In Device (Tasks 24 and 26)
 
 A Node script that pretends to be a waiting-room device, for example a QR/badge
 scanner with a people counter. It sends events to the backend over HTTP.
 
 Needs Node 18 or newer. There is nothing to install.
 
-> **Security status: temporary placeholder.** Device requests are protected by one
-> shared token. This is basic protection so the endpoint is not open while the IoT
-> flow is built. Task 26 replaces it with a unique token for each device and TLS.
-> See [Security notes](#security-notes) for what it does and does not protect.
+> **Security (Task 26):** each device has its own token, issued by an admin and stored
+> only as a hash. A device can be revoked without affecting the others, and in production
+> device requests must use HTTPS. See [Security notes](#security-notes).
 
 ## How the pieces fit
 
@@ -22,30 +21,29 @@ simulator  --HTTP POST /api/device/events + X-Device-Token-->  backend
 
 ## Setup
 
-1. Make a token and put it in the backend environment (`backend/.env`):
+1. Start the backend (`npm run dev` in `backend`).
 
+2. Register the device as an admin. This returns the device's token **once**; it is
+   not stored in plain text, so copy it now. PowerShell, with `$h` holding an admin
+   `Authorization` header:
    ```
-   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   $dev = (Invoke-RestMethod -Method Post http://localhost:3000/api/devices -Headers $h -ContentType application/json -Body '{"deviceId":"sim-device-1"}').data
    ```
 
-   ```
-   DEVICE_TOKEN=<the value you generated>
-   ```
-
-   If `DEVICE_TOKEN` is empty, the backend rejects every device request.
-
-2. Start the backend (`npm run dev` in `backend`).
-
-3. In the terminal where you run the simulator, set the same token.
+3. In the terminal where you run the simulator, set that token. The simulator's
+   `DEVICE_ID` must be the id the token was issued for (default `sim-device-1`).
 
    PowerShell:
    ```
-   $env:DEVICE_TOKEN = "<the same value>"
+   $env:DEVICE_TOKEN = $dev.token
    ```
    bash:
    ```
-   export DEVICE_TOKEN=<the same value>
+   export DEVICE_TOKEN=<the token>
    ```
+
+To list devices: `GET /api/devices`. To revoke one: `PATCH /api/devices/<id>/revoke`.
+Both are admin-only, and neither returns tokens.
 
 Optional settings for the simulator:
 
@@ -126,29 +124,43 @@ Rules: `deviceId` is 1 to 64 letters, digits, `-` or `_`. `count` is a whole num
 |--------|---------|
 | 200 | Event accepted |
 | 400 | Event is malformed |
-| 401 | Missing or wrong device token |
+| 401 | Missing, unknown, or revoked device token |
+| 403 | `deviceId` does not match the token's device, or plain HTTP when TLS is required |
 | 404 | Check-in: no appointment has that code |
 | 409 | Check-in: appointment is cancelled, completed, no-show, or already checked in |
 
 ## Security notes
 
-What the placeholder does:
-- The token check runs first. A wrong or missing token gets `401` before the body is
-  validated and before any database work.
-- If `DEVICE_TOKEN` is not set, every device request is rejected (fails closed).
-- The token is compared in constant time, comes only from the environment, is never
-  committed, and is never printed by the backend or the simulator.
-- Check-in responses contain no patient details, and the simulator masks codes in its output.
+Device authentication (Task 26, replaces the Task 24 shared placeholder):
+- **One token per device.** An admin registers a device with `POST /api/devices` and
+  gets a random 256-bit token back once. Only its SHA-256 hash is stored, so a copy of
+  the database does not give anyone a working token. A fast hash is enough because the
+  token is random, not a guessable password.
+- **Verified identity.** The backend records each event under the device the token
+  belongs to. If the body's `deviceId` does not match, the event is rejected (`403`), so
+  one device's token cannot post readings as another device.
+- **Revocation.** `PATCH /api/devices/<id>/revoke` stops that device's token at once;
+  other devices keep working. Revoked, unknown and missing tokens all get the same `401`.
+- **Order of checks.** TLS check, then token check, then validation. A bad token gets
+  `401` before the body is validated or any patient data is touched.
+- Tokens are never logged or returned after registration, and the simulator never
+  prints its token. `GET /api/devices` shows `last_seen_at` for each device.
 
-What it does not do (Task 26):
-- It is one shared token, so every device has the same credential and `deviceId` is a
-  label, not a verified identity. Anyone with the token can claim any device id.
-- A single device cannot be revoked.
-- Without TLS the token travels in plain text. The simulator warns when it is
-  pointed at a non-local `http://` URL.
-- It protects the device endpoint only. The patient kiosk page in the browser
-  (`/api/kiosk/*`) cannot hold a secret, because anything in a web page is visible,
-  so it still relies on the confirmation code, date of birth, and a rate limit.
+TLS:
+- With `NODE_ENV=production` (or `REQUIRE_TLS=true`), device requests over plain HTTP
+  get `403`, before the token is checked. `REQUIRE_TLS=false` turns this off.
+- Hosting platforms end TLS at their load balancer. Set `TRUST_PROXY=1` there so the
+  app reads `X-Forwarded-Proto`. Without `TRUST_PROXY`, that header is ignored, so it
+  cannot be spoofed to bypass the check.
+- The certificate itself comes from the host (Tasks 28-29); the app does not serve TLS.
+- The simulator still warns when it is pointed at a non-local `http://` URL.
+
+Still not covered:
+- Tokens do not expire on their own; they last until revoked. Rotation is done by
+  registering a new device id and revoking the old one.
+- The patient kiosk page in the browser (`/api/kiosk/*`) cannot hold a secret, because
+  anything in a web page is visible, so it still relies on the confirmation code, date
+  of birth, and a rate limit.
 
 ## Seeing it on the staff dashboard (Task 25)
 
@@ -170,7 +182,7 @@ To see it update:
 **Signing in to the staff UI:** the frontend does not have a login page yet (`Login.jsx`
 is a placeholder), so the dashboard has no token and will show "not signed in". For a
 demo, sign in through the API and store the token in the browser:
-1. `POST /api/auth/login` with an email and password to get a `token`.
+1. `POST /api/auth/login` with an email and password to get a `token`. The first admin`n   comes from the seed script (`SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`), because`n   `POST /api/auth/register` is admin-only.
 2. In the browser console on the app page, run `localStorage.setItem('clinic_token', '<token>')`, then reload.
 
 ## Known limits
