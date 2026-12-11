@@ -10,7 +10,8 @@
  * Needs only Node 18+ (built-in fetch). No packages to install.
  *
  * Configuration (environment variables):
- *   DEVICE_TOKEN    required. Must match DEVICE_TOKEN on the backend.
+ *   DEVICE_TOKEN    required. This device's own token, issued once by an admin
+ *                   with POST /api/devices (Task 26).
  *   DEVICE_ID       optional. Default "sim-device-1".
  *   DEVICE_API_URL  optional. Default http://localhost:3000/api/device/events
  *
@@ -19,7 +20,8 @@
  *   node scripts/iot-device-simulator.js occupancy <COUNT>
  *   node scripts/iot-device-simulator.js run [--codes A,B,C] [--interval 10] [--ticks 6] [--start-count 0]
  *
- * The device token is a temporary shared placeholder (replaced in Task 26). It
+ * Each device has its own token, and DEVICE_ID must match the id the token was
+ * issued for, or the backend rejects the event (403). The token
  * is read only from the environment and is never printed.
  */
 
@@ -141,7 +143,7 @@ async function main({ argv, env, fetchImpl = fetch, log = console.log, sleep } =
 
   const token = env.DEVICE_TOKEN;
   if (!token) {
-    log('DEVICE_TOKEN is not set. Set it to the same value as the backend DEVICE_TOKEN.');
+    log('DEVICE_TOKEN is not set. Set it to the token an admin issued for this device (POST /api/devices).');
     return 2;
   }
 

@@ -1,4 +1,14 @@
-const { deviceAuth, tokensMatch } = require('../../src/middleware/deviceAuth');
+jest.mock('../../src/repositories/devices.repository', () => ({
+  findByTokenHash: jest.fn(),
+  touchLastSeen: jest.fn()
+}));
+
+const devicesRepo = require('../../src/repositories/devices.repository');
+const { deviceAuth } = require('../../src/middleware/deviceAuth');
+const { hashToken } = require('../../src/services/devices.service');
+
+const DOOR_TOKEN = 'a'.repeat(64);
+const door = { id: 1, device_id: 'door-1', token_hash: hashToken(DOOR_TOKEN), revoked_at: null };
 
 function makeRes() {
   const res = {};
@@ -11,115 +21,141 @@ function makeReq(token) {
   return { get: jest.fn((name) => (name === 'X-Device-Token' ? token : undefined)) };
 }
 
-describe('Device token check (Task 24, temporary placeholder)', () => {
-  const REAL_TOKEN = 'a-long-random-device-token-for-tests';
+// Simulates the Device table: only door-1's token hash is known.
+function useDeviceTable(devices = [door]) {
+  devicesRepo.findByTokenHash.mockImplementation(async (hash) =>
+    devices.find((d) => d.token_hash === hash) || null
+  );
+}
+
+describe('Per-device authentication (Task 26)', () => {
   let errorSpy;
   let logSpy;
 
   beforeEach(() => {
-    process.env.DEVICE_TOKEN = REAL_TOKEN;
+    jest.clearAllMocks();
+    devicesRepo.touchLastSeen.mockResolvedValue({});
+    useDeviceTable();
     errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
     logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
   });
 
   afterEach(() => {
-    delete process.env.DEVICE_TOKEN;
     errorSpy.mockRestore();
     logSpy.mockRestore();
   });
 
-  it('should let a request with the correct token through', () => {
+  it('should let a registered device through and attach its identity', async () => {
+    const req = makeReq(DOOR_TOKEN);
     const next = jest.fn();
-    const res = makeRes();
 
-    deviceAuth(makeReq(REAL_TOKEN), res, next);
+    await deviceAuth(req, makeRes(), next);
 
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(res.status).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledWith();
+    expect(req.device).toEqual({ id: 1, deviceId: 'door-1' });
+    expect(devicesRepo.touchLastSeen).toHaveBeenCalledWith(1);
   });
 
-  it('should reject a request with no token (401)', () => {
+  it('should look the token up by its SHA-256 hash, never the plain token', async () => {
+    await deviceAuth(makeReq(DOOR_TOKEN), makeRes(), jest.fn());
+
+    const lookedUp = devicesRepo.findByTokenHash.mock.calls[0][0];
+    expect(lookedUp).toBe(hashToken(DOOR_TOKEN));
+    expect(lookedUp).not.toBe(DOOR_TOKEN);
+  });
+
+  it('should reject a request with no token (401) without a database lookup', async () => {
+    const res = makeRes();
     const next = jest.fn();
+
+    await deviceAuth(makeReq(undefined), res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(devicesRepo.findByTokenHash).not.toHaveBeenCalled();
+  });
+
+  it('should reject an empty token (401)', async () => {
     const res = makeRes();
 
-    deviceAuth(makeReq(undefined), res, next);
+    await deviceAuth(makeReq(''), res, jest.fn());
+
+    expect(res.status).toHaveBeenCalledWith(401);
+  });
+
+  it('should reject an unknown token (401)', async () => {
+    const res = makeRes();
+    const next = jest.fn();
+
+    await deviceAuth(makeReq('b'.repeat(64)), res, next);
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
   });
 
-  it('should reject a wrong token (401)', () => {
-    const next = jest.fn();
+  it('should reject a token that differs only by one extra character (401)', async () => {
     const res = makeRes();
 
-    deviceAuth(makeReq('not-the-right-token'), res, next);
+    await deviceAuth(makeReq(`${DOOR_TOKEN}x`), res, jest.fn());
 
-    expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
   });
 
-  it('should reject a token that only differs in length (401)', () => {
-    const next = jest.fn();
+  it('should reject a revoked device (401) and not update last seen', async () => {
+    useDeviceTable([{ ...door, revoked_at: new Date() }]);
     const res = makeRes();
+    const next = jest.fn();
 
-    deviceAuth(makeReq(`${REAL_TOKEN}x`), res, next);
+    await deviceAuth(makeReq(DOOR_TOKEN), res, next);
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
+    expect(devicesRepo.touchLastSeen).not.toHaveBeenCalled();
   });
 
-  it('should reject an empty token (401)', () => {
+  it('should give the same response for missing, unknown and revoked tokens', async () => {
+    const missing = makeRes();
+    const unknown = makeRes();
+    const revoked = makeRes();
+
+    await deviceAuth(makeReq(undefined), missing, jest.fn());
+    await deviceAuth(makeReq('b'.repeat(64)), unknown, jest.fn());
+    useDeviceTable([{ ...door, revoked_at: new Date() }]);
+    await deviceAuth(makeReq(DOOR_TOKEN), revoked, jest.fn());
+
+    const body = missing.json.mock.calls[0][0];
+    expect(unknown.json.mock.calls[0][0]).toEqual(body);
+    expect(revoked.json.mock.calls[0][0]).toEqual(body);
+  });
+
+  it('should pass a database error on as a server error, not let the request through', async () => {
+    devicesRepo.findByTokenHash.mockRejectedValue(new Error('db down'));
     const next = jest.fn();
-    const res = makeRes();
 
-    deviceAuth(makeReq(''), res, next);
+    await deviceAuth(makeReq(DOOR_TOKEN), makeRes(), next);
 
-    expect(next).not.toHaveBeenCalled();
-    expect(res.status).toHaveBeenCalledWith(401);
+    expect(next).toHaveBeenCalledWith(expect.any(Error));
   });
 
-  it('should fail closed when DEVICE_TOKEN is not configured', () => {
-    delete process.env.DEVICE_TOKEN;
+  it('should still accept the event if updating last seen fails', async () => {
+    devicesRepo.touchLastSeen.mockRejectedValue(new Error('db busy'));
     const next = jest.fn();
-    const res = makeRes();
 
-    // Even a request that sends some token (or an empty one) must be rejected.
-    deviceAuth(makeReq('anything'), res, next);
-    deviceAuth(makeReq(undefined), res, next);
+    await deviceAuth(makeReq(DOOR_TOKEN), makeRes(), next);
 
-    expect(next).not.toHaveBeenCalled();
-    expect(res.status).toHaveBeenCalledWith(401);
+    expect(next).toHaveBeenCalledWith();
   });
 
-  it('should give the same response for a wrong token and a missing one', () => {
-    const resWrong = makeRes();
-    const resMissing = makeRes();
-
-    deviceAuth(makeReq('wrong'), resWrong, jest.fn());
-    deviceAuth(makeReq(undefined), resMissing, jest.fn());
-
-    expect(resWrong.json.mock.calls[0][0]).toEqual(resMissing.json.mock.calls[0][0]);
-  });
-
-  it('should never put the real token or the supplied token in the response or logs', () => {
+  it('should never put the token in the response or the logs', async () => {
     const res = makeRes();
 
-    deviceAuth(makeReq('guess-12345'), res, jest.fn());
-    delete process.env.DEVICE_TOKEN;
-    deviceAuth(makeReq('guess-12345'), makeRes(), jest.fn());
+    await deviceAuth(makeReq('guess-12345'), res, jest.fn());
+    await deviceAuth(makeReq(DOOR_TOKEN), makeRes(), jest.fn());
 
     const output = JSON.stringify(res.json.mock.calls)
       + errorSpy.mock.calls.map((a) => a.join(' ')).join('\n')
       + logSpy.mock.calls.map((a) => a.join(' ')).join('\n');
-    expect(output).not.toContain(REAL_TOKEN);
     expect(output).not.toContain('guess-12345');
-  });
-
-  describe('tokensMatch', () => {
-    it('should compare equal tokens as a match and different tokens as not', () => {
-      expect(tokensMatch('abc', 'abc')).toBe(true);
-      expect(tokensMatch('abc', 'abd')).toBe(false);
-      expect(tokensMatch('abc', 'abcd')).toBe(false);
-    });
+    expect(output).not.toContain(DOOR_TOKEN);
   });
 });

@@ -54,6 +54,16 @@
 - `GET /dashboard/no-shows` — Get no-show appointments
 - `GET /dashboard/live` — Live status for polling (checked-in patients still waiting, waiting-room count from the IoT device). Own rate limit; not cached
 
+### Devices (Task 26)
+- POST /device/events — Event from an IoT device (checkin or occupancy). Header X-Device-Token with that device's own token. HTTPS required in production
+- POST /devices — Register a device (admin). Returns its token once
+- GET /devices — List devices, no tokens (admin)
+- PATCH /devices/:id/revoke — Revoke a device (admin)
+
+### Auth
+- POST /auth/login — Sign in, returns a JWT
+- POST /auth/register — Create a user (admin only since Task 26)
+
 ### Analytics
 - `GET /analytics/no-show-risk/:appointmentId` — Get no-show risk score
 - `POST /analytics/generate-risk` — Generate risk score

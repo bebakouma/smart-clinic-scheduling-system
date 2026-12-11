@@ -7,11 +7,16 @@ jest.mock('../../src/config/database', () => ({
     appointment: {
       findUnique: jest.fn(),
       update: jest.fn()
+    },
+    device: {
+      findUnique: jest.fn(),
+      update: jest.fn()
     }
   }
 }));
 
 const { prisma } = require('../../src/config/database');
+const { hashToken } = require('../../src/services/devices.service');
 
 const TOKEN = 'simulator-test-device-token';
 
@@ -148,7 +153,6 @@ describe('IoT device simulator (Task 24)', () => {
     let errorSpy;
 
     beforeAll((done) => {
-      process.env.DEVICE_TOKEN = TOKEN;
       server = app.listen(0, '127.0.0.1', () => {
         url = `http://127.0.0.1:${server.address().port}/api/device/events`;
         done();
@@ -156,13 +160,18 @@ describe('IoT device simulator (Task 24)', () => {
     });
 
     afterAll((done) => {
-      delete process.env.DEVICE_TOKEN;
       server.close(done);
     });
 
     beforeEach(() => {
       jest.clearAllMocks();
       deviceService._reset();
+      // The simulator's default id is sim-device-1; register it with TOKEN.
+      prisma.device.findUnique.mockImplementation(async ({ where }) =>
+        (where.token_hash === hashToken(TOKEN)
+          ? { id: 1, device_id: 'sim-device-1', revoked_at: null }
+          : null));
+      prisma.device.update.mockResolvedValue({});
       errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
     });
 

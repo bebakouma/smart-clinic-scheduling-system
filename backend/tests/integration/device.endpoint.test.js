@@ -1,11 +1,19 @@
 const request = require('supertest');
 const app = require('../../src/app');
 const deviceService = require('../../src/services/device.service');
+const { hashToken } = require('../../src/services/devices.service');
+const { generateToken } = require('../../src/middleware/auth');
 
 jest.mock('../../src/config/database', () => ({
   prisma: {
     appointment: {
       findUnique: jest.fn(),
+      update: jest.fn()
+    },
+    device: {
+      findUnique: jest.fn(),
+      findMany: jest.fn(),
+      create: jest.fn(),
       update: jest.fn()
     }
   }
@@ -13,7 +21,40 @@ jest.mock('../../src/config/database', () => ({
 
 const { prisma } = require('../../src/config/database');
 
-const TOKEN = 'integration-test-device-token';
+// Two registered devices with their own tokens; door-3 has been revoked.
+const TOKEN = 'd'.repeat(64);        // door-1
+const OTHER_TOKEN = 'e'.repeat(64);  // door-2
+const REVOKED_TOKEN = 'f'.repeat(64); // door-3
+let devices;
+
+function resetDeviceTable() {
+  devices = [
+    { id: 1, device_id: 'door-1', token_hash: hashToken(TOKEN), revoked_at: null },
+    { id: 2, device_id: 'door-2', token_hash: hashToken(OTHER_TOKEN), revoked_at: null },
+    { id: 3, device_id: 'door-3', token_hash: hashToken(REVOKED_TOKEN), revoked_at: new Date() }
+  ];
+}
+
+// A small in-memory stand-in for the Device table, enough for these routes.
+function fakeDeviceTable() {
+  const pick = (d) => d && { id: d.id, device_id: d.device_id, revoked_at: d.revoked_at };
+  prisma.device.findUnique.mockImplementation(async ({ where, select }) => {
+    const key = Object.keys(where)[0];
+    const found = devices.find((d) => d[key] === where[key]) || null;
+    return select ? pick(found) : found;
+  });
+  prisma.device.findMany.mockImplementation(async () => devices.map(pick));
+  prisma.device.create.mockImplementation(async ({ data }) => {
+    const created = { id: devices.length + 1, revoked_at: null, ...data };
+    devices.push(created);
+    return pick(created);
+  });
+  prisma.device.update.mockImplementation(async ({ where, data }) => {
+    const d = devices.find((x) => x.id === where.id);
+    Object.assign(d, data);
+    return pick(d);
+  });
+}
 
 const scheduled = {
   id: 1,
@@ -32,23 +73,33 @@ const post = (body, token = TOKEN) => {
   return req.send(body);
 };
 
-describe('POST /api/device/events (Task 24)', () => {
+const adminJwt = () => generateToken({ id: 1, role: 'admin', name: 'Admin' });
+const staffJwt = () => generateToken({ id: 2, role: 'staff', name: 'Staff' });
+
+describe('POST /api/device/events (Tasks 24 and 26)', () => {
   let errorSpy;
 
   beforeEach(() => {
     jest.clearAllMocks();
     deviceService._reset();
-    process.env.DEVICE_TOKEN = TOKEN;
+    resetDeviceTable();
+    fakeDeviceTable();
     errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(() => {
-    delete process.env.DEVICE_TOKEN;
+    delete process.env.REQUIRE_TLS;
     errorSpy.mockRestore();
   });
 
-  describe('device token', () => {
-    it('should reject a request with no token (401) and not touch the database', async () => {
+  describe('per-device token', () => {
+    it('should accept a registered device with its own token', async () => {
+      const res = await post(occupancyEvent);
+
+      expect(res.status).toBe(200);
+    });
+
+    it('should reject a request with no token (401) and not touch patient data', async () => {
       const res = await post(checkinEvent, null);
 
       expect(res.status).toBe(401);
@@ -56,12 +107,19 @@ describe('POST /api/device/events (Task 24)', () => {
       expect(prisma.appointment.update).not.toHaveBeenCalled();
     });
 
-    it('should reject a wrong token (401) and not touch the database', async () => {
+    it('should reject an unknown token (401) and not touch patient data', async () => {
       const res = await post(checkinEvent, 'wrong-token');
 
       expect(res.status).toBe(401);
       expect(prisma.appointment.findUnique).not.toHaveBeenCalled();
       expect(prisma.appointment.update).not.toHaveBeenCalled();
+    });
+
+    it('should reject a revoked device (401)', async () => {
+      const res = await post({ deviceId: 'door-3', type: 'occupancy', count: 1 }, REVOKED_TOKEN);
+
+      expect(res.status).toBe(401);
+      expect(deviceService.getOccupancy()).toHaveLength(0);
     });
 
     it('should not record occupancy from a request with a wrong token', async () => {
@@ -76,26 +134,36 @@ describe('POST /api/device/events (Task 24)', () => {
       expect(res.status).toBe(401);
     });
 
-    it('should reject every request when DEVICE_TOKEN is not configured', async () => {
+    it('should no longer accept the old shared DEVICE_TOKEN', async () => {
+      process.env.DEVICE_TOKEN = 'old-shared-token';
+
+      const res = await post(occupancyEvent, 'old-shared-token');
       delete process.env.DEVICE_TOKEN;
 
-      const withToken = await post(occupancyEvent, TOKEN);
-      const withEmpty = await post(occupancyEvent, '');
-
-      expect(withToken.status).toBe(401);
-      expect(withEmpty.status).toBe(401);
+      expect(res.status).toBe(401);
     });
 
-    it('should not accept a staff login token in place of the device token', async () => {
-      const { generateToken } = require('../../src/middleware/auth');
-      const staffJwt = generateToken({ id: 1, role: 'admin', name: 'Admin' });
+    it('should not let one device report as another (403)', async () => {
+      // door-2's token, but the body claims to be door-1.
+      const res = await post(occupancyEvent, OTHER_TOKEN);
 
+      expect(res.status).toBe(403);
+      expect(deviceService.getOccupancy()).toHaveLength(0);
+    });
+
+    it('should not accept a staff login token in place of a device token', async () => {
       const res = await request(app)
         .post('/api/device/events')
-        .set('Authorization', `Bearer ${staffJwt}`)
+        .set('Authorization', `Bearer ${adminJwt()}`)
         .send(occupancyEvent);
 
       expect(res.status).toBe(401);
+    });
+
+    it('should update the device last seen time on success', async () => {
+      await post(occupancyEvent);
+
+      expect(devices[0].last_seen_at).toBeInstanceOf(Date);
     });
 
     it('should not echo the token in the response or the logs', async () => {
@@ -106,6 +174,38 @@ describe('POST /api/device/events (Task 24)', () => {
       expect(JSON.stringify(res.body)).not.toContain(TOKEN);
       expect(logged).not.toContain('wrong-token-12345');
       expect(logged).not.toContain(TOKEN);
+    });
+  });
+
+  describe('TLS enforcement', () => {
+    it('should reject plain HTTP when TLS is required (403) before checking the token', async () => {
+      process.env.REQUIRE_TLS = 'true';
+
+      const res = await post(occupancyEvent);
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.message).toContain('HTTPS');
+      expect(prisma.device.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('should not trust a spoofed X-Forwarded-Proto header when TRUST_PROXY is not set', async () => {
+      process.env.REQUIRE_TLS = 'true';
+
+      const res = await request(app)
+        .post('/api/device/events')
+        .set('X-Forwarded-Proto', 'https')
+        .set('X-Device-Token', TOKEN)
+        .send(occupancyEvent);
+
+      expect(res.status).toBe(403);
+    });
+
+    it('should allow plain HTTP when TLS is not required (local development)', async () => {
+      process.env.REQUIRE_TLS = 'false';
+
+      const res = await post(occupancyEvent);
+
+      expect(res.status).toBe(200);
     });
   });
 

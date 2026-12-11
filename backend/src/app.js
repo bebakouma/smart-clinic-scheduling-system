@@ -14,8 +14,19 @@ const authRoutes = require('./routes/auth.routes');
 const checkinRoutes = require('./routes/checkin.routes');
 const kioskRoutes = require('./routes/kiosk.routes');
 const deviceRoutes = require('./routes/device.routes');
+const devicesRoutes = require('./routes/devices.routes');
 
 const app = express();
+
+// Behind a hosting platform's load balancer, TLS ends at the proxy. TRUST_PROXY
+// tells Express how many proxy hops to trust, so req.secure and req.ip come from
+// X-Forwarded-Proto / X-Forwarded-For (needed by requireTls and rate limiting).
+// Leave it unset when the app is reached directly, so those headers cannot be
+// spoofed.
+if (process.env.TRUST_PROXY) {
+  const hops = Number(process.env.TRUST_PROXY);
+  app.set('trust proxy', Number.isInteger(hops) ? hops : process.env.TRUST_PROXY);
+}
 
 // CORS: restrict to known frontend origin(s) in production.
 // ALLOWED_ORIGINS is a comma-separated list; if unset, allow all (dev only).
@@ -82,6 +93,7 @@ const kioskLimiter = rateLimit({
 app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/kiosk', kioskLimiter, kioskRoutes);
 app.use('/api/device', deviceRoutes);
+app.use('/api/devices', devicesRoutes);
 app.use('/api/patients', patientsRoutes);
 app.use('/api/appointments', appointmentsRoutes);
 app.use('/api/reminders', remindersRoutes);

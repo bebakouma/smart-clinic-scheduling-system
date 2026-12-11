@@ -124,7 +124,7 @@ turns out too slow, WebSockets can come later.
 ---
 
 ## Task 24 — Simulated IoT check-in device  [DONE]
-## Task 26 — IoT security  [UPCOMING — honor these]
+## Task 26 — IoT security  [DONE]
 
 ### Q (Prof. Hatim Alzoubi): For Task 24, will the simulated IoT device run with no auth check at all until Task 26, or will you put a temporary placeholder check in now?
 **My answer:** A temporary placeholder check now, rather than leaving the device
@@ -141,13 +141,28 @@ integration can be tested in Task 24 with basic security in place.
 5. ✅ Documented as a temporary placeholder (`docs/iot-device.md`, code comments, `tasks.md`).
 6. ✅ Scope stated accurately: protects the device endpoint only; the browser kiosk is not token-protected (see `docs/iot-device.md`).
 
-**Commitments to implement in Task 26:**
-1. Replace the shared placeholder with a unique token for each device.
-2. Enforce TLS for device communication in production config.
-3. Tests for device auth (valid / invalid / missing token), as already listed in `tasks.md`.
-4. "Stronger authentication" was promised in the reply but is not defined. Decide what it means (for example: tokens stored hashed, per-device identity in logs, short-lived tokens) and write it down before building.
-5. Token revocation: CONFIRM whether the posted reply included it. If it did, it needs a device table and a revoke action, which is more than `tasks.md` currently lists, so add it to Task 26 in `tasks.md` first. If the reply did not include it, treat it as optional.
-6. Decide how the browser kiosk is authenticated, since a token in a web page is not secret (for example a kiosk login, or a short-lived session started by staff). Deferred from Task 23.
+**Commitments implemented in Task 26 (status: DONE):**
+1. ✅ Unique token for each device: `Device` table, admin registers with `POST /api/devices` and gets a random 256-bit token once. The shared `DEVICE_TOKEN` is gone (a test checks it is no longer accepted).
+2. ✅ TLS in production: `middleware/requireTls.js` rejects plain HTTP with 403 when `NODE_ENV=production` or `REQUIRE_TLS=true`, before the token is checked. `TRUST_PROXY` makes it work behind a hosting load balancer; without it, a spoofed `X-Forwarded-Proto` is ignored (tested).
+3. ✅ Tests for valid, invalid (unknown, one character longer), missing, and revoked tokens, plus a mutation check: removing each check (token, revocation, TLS, device id binding, admin-only register) makes tests fail.
+4. ✅ "Stronger authentication" defined and built as: tokens stored only as a SHA-256 hash; the event is recorded under the device that owns the token, and a body `deviceId` that does not match is rejected (403); `last_seen_at` per device. Not done: tokens do not expire on their own (they last until revoked).
+5. ✅ Token revocation: the posted reply did promise it. `PATCH /api/devices/:id/revoke` stops that device immediately; other devices keep working (tested end to end).
+6. ⏳ Browser kiosk authentication: NOT done in Task 26, deferred. A token in a web page is not secret, so this needs a different design (for example a staff-started kiosk session). The kiosk still relies on code + date of birth + rate limit, and the docs say so.
+
+---
+
+## Login page and admin-only registration (from the Task 25 thread)
+
+### Q (Prof. Hatim Alzoubi): Will the login page be a quick addition for the demo, or does it also need to tie into the role-based access?
+**My answer (posted):** It ties into role-based access. The backend already issues a token with the user's role and checks it on every route, so the login page signs the user in, sends the token with each request, sends signed-out users to the login page, and offers logout. It will also hide actions a role cannot use (the backend still enforces it). Registration currently lets the caller choose their own role, so it will be restricted to admins.
+
+### Q (Prof. Hatim Alzoubi): How will you create the first admin if only admins can assign roles?
+**My answer (drafted, confirm it was posted):** The seed script creates the first admin from environment variables, skips it if an admin already exists, and refuses to run if the password is missing. After that, `POST /api/auth/register` requires an admin token. In production the variables go in the host's secret settings.
+
+**Commitments:**
+1. ✅ (Task 26) `POST /api/auth/register` requires an admin token. 401 without login, 403 for other roles, login stays public (tested).
+2. ✅ (Task 26) Seed creates the first admin from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` (bcrypt hash, password never logged), skips if an admin exists, and stops before adding sample data if the variables are missing or the password is under 8 characters (tested). Also fixed: the seed could not find `@prisma/client` when run from `scripts/`.
+3. ⏳ (Task 27) Staff login page: sign in, attach the token, redirect signed-out users, logout, hide actions a role cannot use.
 
 ---
 

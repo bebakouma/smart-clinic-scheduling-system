@@ -1,35 +1,21 @@
-const crypto = require('crypto');
+const devicesService = require('../services/devices.service');
 
 /**
- * TEMPORARY placeholder device authentication (Task 24).
+ * Per-device authentication (Task 26). Replaces the shared DEVICE_TOKEN
+ * placeholder from Task 24.
  *
- * Every request from an IoT device must carry the shared token in the
- * X-Device-Token header. The token comes from the DEVICE_TOKEN environment
- * variable; it is never hardcoded, committed, or logged.
+ * Every request from an IoT device must carry that device's own token in the
+ * X-Device-Token header. The token is looked up by its SHA-256 hash in the
+ * Device table, so the plain token is never stored, logged, or compared
+ * character by character. A revoked device is rejected the same way as an
+ * unknown token.
  *
- * This is deliberately basic so the simulated device is not left unprotected
- * while the IoT flow is built. Task 26 replaces it with a unique token for each
- * device and TLS. Known limits of this placeholder:
- *   - one shared token for every device, so a device id is only a label,
- *     not a verified identity;
- *   - no revocation of a single device;
- *   - the token travels in plain text unless TLS is used (Task 26).
- *
- * The check runs BEFORE validation or any database work, and it fails closed:
- * if DEVICE_TOKEN is not configured, every device request is rejected.
+ * The check runs BEFORE validation or any patient data is touched. On success
+ * the authenticated device is attached as req.device, and that identity (not
+ * the deviceId in the body) is what the event is recorded under.
  */
 
-function sha256(value) {
-  return crypto.createHash('sha256').update(String(value)).digest();
-}
-
-// Constant-time comparison. Hashing first gives both sides the same length, so
-// timingSafeEqual never throws and the comparison time does not reveal how
-// much of the token matched.
-function tokensMatch(provided, expected) {
-  return crypto.timingSafeEqual(sha256(provided), sha256(expected));
-}
-
+/** Sends the single generic 401 used for every authentication failure. */
 function unauthorized(res) {
   return res.status(401).json({
     error: {
@@ -39,22 +25,30 @@ function unauthorized(res) {
   });
 }
 
-function deviceAuth(req, res, next) {
-  const expected = process.env.DEVICE_TOKEN;
-
-  if (!expected) {
-    // Server-side only: tell the operator why every device is rejected.
-    // The response stays the same as for a wrong token.
-    console.error('[device] DEVICE_TOKEN is not set; rejecting device requests');
-    return unauthorized(res);
-  }
-
+/**
+ * Express middleware that authenticates a device by its token.
+ * Missing, unknown and revoked tokens all get the same 401.
+ */
+async function deviceAuth(req, res, next) {
   const provided = req.get('X-Device-Token');
-  if (!provided || !tokensMatch(provided, expected)) {
-    return unauthorized(res);
-  }
+  if (!provided) return unauthorized(res);
 
-  return next();
+  try {
+    const device = await devicesService.authenticate(provided);
+    if (!device) return unauthorized(res);
+
+    req.device = { id: device.id, deviceId: device.device_id };
+
+    // Record when the device was last heard from. This is for the admin device
+    // list only, so a failure here must not block the event.
+    devicesService.touchLastSeen(device.id).catch(() => {});
+
+    return next();
+  } catch (err) {
+    // Database or other server error: the error handler returns a generic 500
+    // and logs only the route and message, never the token.
+    return next(err);
+  }
 }
 
-module.exports = { deviceAuth, tokensMatch };
+module.exports = { deviceAuth };

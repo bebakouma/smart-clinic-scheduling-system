@@ -410,11 +410,17 @@ Extend the secured application with a real notification pipeline, patient self c
   - Known limits: polling means up to about 5 seconds of delay; the waiting-room count is in memory and resets on a server restart (so the dashboard shows "No device has reported yet" until the device reports again); with several devices the newest reading is shown (assumes one waiting room); the staff UI has no login page yet (see `docs/iot-device.md`), so a token must be set by hand to view it
   - Not done: a real run of backend + simulator + browser together, because it needs the database
 
-- [ ] 26. IoT security
+- [x] 26. IoT security
   - Authenticate device requests with a device token / API key
   - Enforce TLS for device communication in production config
   - Write tests for device auth (valid/invalid/missing token)
   - _Requirements: Security design applied to IoT_
+  - Per-device tokens: new `Device` table (migration `20261210120000_add_devices`). An admin registers a device with `POST /api/devices` and gets a random 256-bit token once; only its SHA-256 hash is stored. `GET /api/devices` lists devices (no tokens), `PATCH /api/devices/:id/revoke` revokes one. All admin-only. The shared `DEVICE_TOKEN` placeholder is removed
+  - `middleware/deviceAuth.js` looks the token up by hash; missing, unknown and revoked tokens get the same 401 before validation or any patient data. The event is recorded under the token's device, and a body `deviceId` that does not match gets 403
+  - TLS: `middleware/requireTls.js` rejects plain HTTP device requests with 403 when `NODE_ENV=production` or `REQUIRE_TLS=true`. `TRUST_PROXY` lets it work behind a hosting load balancer (`X-Forwarded-Proto`); without it the header is ignored, so it cannot be spoofed
+  - Admin-only registration (commitment from the Task 25 thread): `POST /api/auth/register` now needs an admin token. `scripts/seed.js` creates the first admin from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`, skips it if an admin exists, and stops if they are missing. Also fixed the seed not finding `@prisma/client` when run from `scripts/`
+  - Tests: `deviceAuth.middleware.test.js`, `devices.service.test.js`, `requireTls.middleware.test.js`, `seed.admin.test.js` (unit); `device.endpoint.test.js`, `devices.admin.endpoint.test.js`, `device.tls.proxy.test.js` (integration); simulator and live dashboard tests updated. 325 tests pass. Removing each check (token, revocation, TLS, device id match, admin-only register) makes tests fail
+  - Known limits: tokens do not expire on their own (they last until revoked); the browser kiosk is still not device-authenticated (a web page cannot hold a secret); the TLS certificate comes from the host at deployment (Tasks 28-29); the migration was generated from the schema and not yet applied to a database
 
 - [ ] 27. IoT integration tests and demo
   - End-to-end test: device sends check-in -> appointment updates -> dashboard reflects it
