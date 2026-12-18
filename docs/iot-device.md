@@ -1,4 +1,4 @@
-# Simulated IoT Check-In Device (Tasks 24 and 26)
+# Simulated IoT Check-In Device (Tasks 24, 26 and 27)
 
 A Node script that pretends to be a waiting-room device, for example a QR/badge
 scanner with a people counter. It sends events to the backend over HTTP.
@@ -182,8 +182,77 @@ To see it update:
 **Signing in to the staff UI:** the frontend does not have a login page yet (`Login.jsx`
 is a placeholder), so the dashboard has no token and will show "not signed in". For a
 demo, sign in through the API and store the token in the browser:
-1. `POST /api/auth/login` with an email and password to get a `token`. The first admin`n   comes from the seed script (`SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`), because`n   `POST /api/auth/register` is admin-only.
+1. `POST /api/auth/login` with an email and password to get a `token`. The first admin
+   comes from the seed script (`SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`), because
+   `POST /api/auth/register` is admin-only.
 2. In the browser console on the app page, run `localStorage.setItem('clinic_token', '<token>')`, then reload.
+
+## End-to-end test (Task 27)
+
+`backend/tests/integration/iot.e2e.test.js` runs the whole IoT flow through the real
+app over HTTP:
+
+1. An admin registers a device with `POST /api/devices` and gets its token.
+2. The real simulator script scans a confirmation code and reports a headcount.
+3. `GET /api/appointments/:id` shows the appointment as `checked_in`.
+4. `GET /api/dashboard/live` lists the patient (name and provider only, no phone,
+   email or date of birth) and the waiting-room count.
+
+It also checks the failure paths:
+
+| Case | Expected |
+|------|----------|
+| Revoked device scans a code | `401`, appointment stays `scheduled`, dashboard unchanged |
+| Another device is revoked | the remaining device still checks patients in |
+| No token, or an unknown token | `401`, the appointment is never looked up |
+| Same code scanned twice | second scan gets `409`, check-in time unchanged |
+| Device reports under another device's id | `403`, nothing checked in |
+| Visit marked completed | patient leaves the live list |
+
+The database is replaced by small in-memory tables, so the test runs without
+PostgreSQL. Breaking the check-in (leaving the status as `scheduled`) makes 4 of the
+7 tests fail.
+
+Run it from `backend`:
+```
+npx jest tests/integration/iot.e2e.test.js
+```
+
+## Demo steps (local)
+
+Run these in PowerShell, each command on its own line.
+
+1. Start PostgreSQL, then in `backend`:
+   ```
+   npx prisma migrate dev
+   ```
+   ```
+   npm run prisma:seed
+   ```
+   The seed needs `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in `backend/.env`.
+2. Start the backend (`npm run dev` in `backend`) and the frontend (`npm run dev` in
+   `frontend`).
+3. Sign in as the admin and keep the header:
+   ```
+   $login = @{ email = $env:SEED_ADMIN_EMAIL; password = $env:SEED_ADMIN_PASSWORD } | ConvertTo-Json
+   ```
+   ```
+   $token = (Invoke-RestMethod -Method Post http://localhost:3000/api/auth/login -ContentType application/json -Body $login).data.token
+   ```
+   ```
+   $h = @{ Authorization = "Bearer $token" }
+   ```
+4. Register the device and give its token to the simulator (see [Setup](#setup)).
+5. Open the staff dashboard and sign in (see "Signing in to the staff UI" above).
+6. Create an appointment for today in the app and copy its confirmation code.
+7. Scan it:
+   ```
+   node scripts/iot-device-simulator.js checkin <CODE>
+   ```
+   Within about 5 seconds the patient appears under "Checked in and waiting".
+8. Report a headcount: `node scripts/iot-device-simulator.js occupancy 3`.
+9. Revoke the device (`PATCH /api/devices/<id>/revoke`) and scan another code. The
+   simulator prints `401` and the dashboard does not change.
 
 ## Known limits
 
