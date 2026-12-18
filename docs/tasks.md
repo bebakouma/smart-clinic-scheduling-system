@@ -422,7 +422,7 @@ Extend the secured application with a real notification pipeline, patient self c
   - Tests: `deviceAuth.middleware.test.js`, `devices.service.test.js`, `requireTls.middleware.test.js`, `seed.admin.test.js` (unit); `device.endpoint.test.js`, `devices.admin.endpoint.test.js`, `device.tls.proxy.test.js` (integration); simulator and live dashboard tests updated. 325 tests pass. Removing each check (token, revocation, TLS, device id match, admin-only register) makes tests fail
   - Known limits: tokens do not expire on their own (they last until revoked); the browser kiosk is still not device-authenticated (a web page cannot hold a secret); the TLS certificate comes from the host at deployment (Tasks 28-29); the migration was generated from the schema and not yet applied to a database
 
-- [ ] 27. IoT integration tests and demo
+- [x] 27. IoT integration tests and demo
   - End-to-end test: device sends check-in -> appointment updates -> dashboard reflects it
   - Document the IoT feature and demo steps
   - _Requirements: IoT feature verification_
