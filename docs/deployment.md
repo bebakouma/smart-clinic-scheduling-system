@@ -117,14 +117,99 @@ Once running, the system provides:
 5. **Intake Forms** (/intake) — Submit and view patient intake forms
 6. **Reminder Logs** (/reminders) — View generated reminder entries
 
+## Production Deployment (Task 28)
+
+This section covers the host choice, the production settings, and the database connection string. Tasks 29 to 31 carry out the deployment itself.
+
+### Chosen host
+
+| Part | Service | Why |
+|------|---------|-----|
+| Backend API (Docker container) | Render web service, free plan | Builds `backend/Dockerfile`, gives HTTPS on an `onrender.com` address, reads settings from its dashboard |
+| Database | Neon PostgreSQL, free plan | Managed PostgreSQL that does not expire. Render's own free PostgreSQL is deleted 30 days after creation (plus a 14-day grace period), which is shorter than the course |
+| Frontend | Render static site, free plan (Task 30) | Free, HTTPS included |
+
+Limits checked in December 2026 on render.com/docs/free and neon.com/pricing. Look again when you sign up, because plans change.
+
+| Free-plan limit | Effect on this application |
+|-----------------|----------------------------|
+| Render web service sleeps after 15 minutes without traffic and takes about a minute to wake up | Open the site a few minutes before a demo. The reminder job (node-cron) only runs while the server is awake, so scheduled reminders can be missed. The waiting-room count is kept in memory and resets when the server sleeps |
+| Render free services have no shell access | Run migrations and the seed script from your own computer against the Neon database |
+| Neon compute suspends after 5 minutes idle | The first request after a quiet period is slower. `connect_timeout=15` in `DATABASE_URL` gives the database time to wake up |
+| Neon free plan: 1 GB storage per project | More than enough for fictional demo data |
+
+`render.yaml` in the repository root describes the backend service for Render (Task 29).
+
+### Production environment variables
+
+`.env.production.example` lists every variable with no values. Enter the real values in the Render dashboard (service, then Environment). Never put them in a file in the repository.
+
+| Variable | Where it comes from | Secret? | Purpose |
+|----------|--------------------|---------|---------|
+| `NODE_ENV=production` | `render.yaml` | No | Turns on the production checks and the HTTPS requirement for devices |
+| `DATABASE_URL` | You enter it in Render (`sync: false`) | Yes | Neon connection string, see below |
+| `JWT_SECRET` | Render generates it (`generateValue: true`) | Yes | Signs login tokens |
+| `ALLOWED_ORIGINS` | You enter it in Render after Task 30 | No | Frontend URL allowed to call the API |
+| `TRUST_PROXY=1` | `render.yaml` | No | Lets the app see that the request arrived over HTTPS at Render's load balancer |
+| `NOTIFICATION_PROVIDER=console` | `render.yaml` | No | Reminders are logged, not sent, until SendGrid and Twilio accounts exist |
+| `SENDGRID_*`, `TWILIO_*` | You enter them in Render when the accounts exist | Yes | Real email and SMS delivery |
+| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | Your own terminal, only while running the seed | Yes | First admin account. Not set on the host |
+
+### DATABASE_URL with `sslmode=require`
+
+Use the Neon **direct** connection string (the host name without `-pooler`), because Prisma migrations need a direct connection and one string keeps the setup simple:
+
+```
+postgresql://USER:PASSWORD@HOST.REGION.aws.neon.tech/DBNAME?sslmode=require&connect_timeout=15
+```
+
+- `sslmode=require` makes the connection encrypted. Neon only accepts encrypted connections, and the setting makes sure the client insists on it too.
+- Neon's copied string may also end with `&channel_binding=require`. Remove it. Only `sslmode=require` is needed here. If the first connection fails in Task 29, check this first.
+
+### Secrets management
+
+- No secret is stored in Git. `.gitignore` excludes `.env` and every `.env.*` file, except the two templates, which contain no values.
+- Render generates `JWT_SECRET`. `DATABASE_URL` and the provider keys are typed into the dashboard and stay in Render's environment settings.
+- To rotate a secret, change it in the dashboard and redeploy. Changing `JWT_SECRET` signs everyone out. Device tokens are stored separately in the database and are not affected.
+
+### Follow-ups for later tasks
+
+- **Task 29:** `backend/Dockerfile` installs with `--only=production`, but `prisma` is a dev dependency, so `npx prisma generate` in the image downloads an unpinned Prisma version. Move `prisma` to `dependencies` (or generate in a build stage) before the first deploy.
+- **Task 31:** if `JWT_SECRET` is not set, `backend/src/middleware/auth.js` falls back to a public development value. `render.yaml` always generates one, but the server should refuse to start in production without a real secret.
+
+### Steps for Task 29
+
+Run each command on its own line in PowerShell.
+
+1. Create a Neon project in region `aws-us-east-2` and copy the direct connection string, with `sslmode=require` and `connect_timeout=15` as above.
+2. From `backend`, point the shell at the Neon database for this session and apply the migrations:
+   ```
+   $env:DATABASE_URL = "<your Neon connection string>"
+   ```
+   ```
+   npx prisma migrate deploy
+   ```
+3. Create the first admin from the same terminal:
+   ```
+   $env:SEED_ADMIN_EMAIL = "<admin email>"
+   ```
+   ```
+   $env:SEED_ADMIN_PASSWORD = "<a strong password>"
+   ```
+   ```
+   npm run prisma:seed
+   ```
+4. In Render choose New, then Blueprint, select this repository, and enter `DATABASE_URL` when asked. Leave `ALLOWED_ORIGINS` for Task 30.
+5. Open `https://<service>.onrender.com/api/health`. It should return `{"data":{"status":"ok"}}`.
+
 ## Production Considerations
 
 | Area | Current (Demo) | Production |
 |------|---------------|------------|
-| Authentication | JWT with dev secret | JWT with RS256 + secure secret from vault |
-| HTTPS | Not configured | Reverse proxy with SSL cert (Let's Encrypt) |
-| Database | Local PostgreSQL | Managed DB (AWS RDS, Azure PostgreSQL) |
-| Hosting | Docker Compose locally | Cloud container service (ECS, Cloud Run, Railway) |
-| Secrets | `.env` file | Environment variables via cloud provider |
+| Authentication | JWT with dev secret | JWT with a 256-bit secret generated by Render. RS256 is a later option |
+| HTTPS | Not configured | Provided by the host (Render), with `TRUST_PROXY=1` |
+| Database | Local PostgreSQL | Neon managed PostgreSQL with `sslmode=require` |
+| Hosting | Docker Compose locally | Render web service from `render.yaml` |
+| Secrets | `.env` file | Render dashboard environment settings, not in Git |
 | Monitoring | Console logs | Structured logging + APM (Datadog, New Relic) |
 | Backups | None | Automated daily DB snapshots |

@@ -433,7 +433,7 @@ Extend the secured application with a real notification pipeline, patient self c
 
 Deploy the system live, harden for production, add a differentiating smart feature, and prepare the final presentation.
 
-- [ ] 28. Deployment setup
+- [x] 28. Deployment setup
   - Choose host (managed container platform + managed PostgreSQL)
   - Create production environment config and secrets management
   - Document production `DATABASE_URL` with `sslmode=require`
@@ -443,17 +443,20 @@ Deploy the system live, harden for production, add a differentiating smart featu
   - Deploy the backend container and provision managed PostgreSQL
   - Run migrations and seed against production
   - Verify HTTPS and health endpoint
+  - Move `prisma` to `dependencies` so the Docker image uses the pinned version (see docs/deployment.md)
   - _Requirements: Deployment_
 
 - [ ] 30. Deploy frontend
   - Build and deploy the frontend (Nginx) wired to the production API
   - Verify login and core flows against the live backend
+  - Needs the staff login page (`Login.jsx` is still a placeholder); build it before this task
   - _Requirements: Deployment_
 
 - [ ] 31. Production hardening
   - Add health checks, monitoring, and error tracking
   - Run production smoke tests
   - Confirm rate limiting, CORS, and SSL are active in production
+  - Refuse to start in production without a real `JWT_SECRET` (auth.js falls back to a dev value)
   - _Requirements: Pre-production security phase (design.md)_
 
 - [ ] 32. Smart feature (capstone differentiator)
