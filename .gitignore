@@ -1,5 +1,9 @@
 node_modules/
 .env
+# Any other env file that might hold real values (.env.local, .env.production, ...).
+.env.*
+!.env.example
+!.env.production.example
 dist/
 build/
 *.log

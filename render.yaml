@@ -1,0 +1,39 @@
+# Render Blueprint for the backend API (Task 28).
+#
+# Used in Task 29: in the Render dashboard choose New > Blueprint and select this
+# repository. Render reads this file, builds backend/Dockerfile and asks for the
+# values marked sync: false. The frontend is added in Task 30.
+#
+# No secret values belong in this file. docs/deployment.md has the full steps.
+services:
+  - type: web
+    name: smart-clinic-api
+    runtime: docker
+    plan: free
+    # Ohio is next to Neon's aws-us-east-2 region, which keeps database round
+    # trips short. Choose the same region for the Neon project.
+    region: ohio
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # The host ends TLS at its load balancer (needed by the IoT device TLS check).
+      - key: TRUST_PROXY
+        value: "1"
+      # Render creates a random 256-bit value the first time and keeps it after that.
+      - key: JWT_SECRET
+        generateValue: true
+      # Neon connection string with sslmode=require. Entered in the dashboard.
+      - key: DATABASE_URL
+        sync: false
+      # Frontend URL, for example https://smart-clinic-frontend.onrender.com.
+      # Known after Task 30; enter it then.
+      - key: ALLOWED_ORIGINS
+        sync: false
+      # Console logging until SendGrid and Twilio accounts exist.
+      - key: NOTIFICATION_PROVIDER
+        value: console
+      - key: REMINDER_JOB_ENABLED
+        value: "true"
